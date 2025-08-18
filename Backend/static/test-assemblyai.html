@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test AssemblyAI Connection</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .success { background-color: #d4edda; color: #155724; }
+        .error { background-color: #f8d7da; color: #721c24; }
+        .info { background-color: #d1ecf1; color: #0c5460; }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .start { background-color: #28a745; color: white; }
+        .stop { background-color: #dc3545; color: white; }
+        #log {
+            background-color: #f8f9fa;
+            padding: 15px;
+            border-radius: 4px;
+            height: 300px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧪 AssemblyAI Connection Test</h1>
+    
+    <div class="info">
+        This page tests the direct AssemblyAI v3 streaming connection from the browser.
+    </div>
+    
+    <div>
+        <button id="testBtn" class="start" onclick="testConnection()">🔗 Test Connection</button>
+        <button id="recordBtn" class="start" onclick="toggleRecording()" disabled>🎤 Start Recording</button>
+    </div>
+    
+    <div id="status"></div>
+    
+    <h3>📋 Connection Log:</h3>
+    <div id="log"></div>
+    
+    <script>
+        const API_KEY = "91dbc7b6bfe54dbcb53c799ab5888d01";
+        let ws = null;
+        let mediaRecorder = null;
+        let audioStream = null;
+        let isRecording = false;
+        
+        function log(message) {
+            const logDiv = document.getElementById('log');
+            const timestamp = new Date().toLocaleTimeString();
+            logDiv.innerHTML += `[${timestamp}] ${message}\n`;
+            logDiv.scrollTop = logDiv.scrollHeight;
+            console.log(message);
+        }
+        
+        function setStatus(message, type = 'info') {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerHTML = `<div class="status ${type}">${message}</div>`;
+        }
+        
+        function testConnection() {
+            log('🔄 Testing AssemblyAI connection...');
+            setStatus('Testing connection...', 'info');
+            
+            const connectionParams = {
+                sample_rate: 16000,
+                format_turns: true,
+                token: API_KEY
+            };
+            
+            const endpoint = `wss://streaming.assemblyai.com/v3/ws?${new URLSearchParams(connectionParams)}`;
+            log(`Connecting to: ${endpoint}`);
+            
+            ws = new WebSocket(endpoint);
+            
+            ws.onopen = () => {
+                log('✅ WebSocket connection opened successfully!');
+                setStatus('Connection successful! You can now test recording.', 'success');
+                document.getElementById('recordBtn').disabled = false;
+            };
+            
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    log(`📨 Received: ${JSON.stringify(data)}`);
+                    
+                    if (data.type === 'Begin') {
+                        log(`🎯 AssemblyAI Session started: ID=${data.id}`);
+                        console.log('📊 Full AssemblyAI Begin Response:', data);
+                    } else if (data.type === 'Turn') {
+                        const transcript = data.transcript || '';
+                        const formatted = data.turn_is_formatted;
+                        
+                        if (formatted) {
+                            log(`📝 AssemblyAI FINAL TRANSCRIPT: "${transcript}"`);
+                            console.log('📊 Full AssemblyAI Turn Response:', data);
+                            setStatus(`Transcribed: "${transcript}"`, 'success');
+                        } else {
+                            log(`📝 AssemblyAI PARTIAL TRANSCRIPT: "${transcript}"`);
+                            console.log('📊 Partial Turn Response:', data);
+                        }
+                    } else if (data.type === 'Termination') {
+                        log(`🏁 AssemblyAI Session terminated`);
+                        console.log('📊 Full AssemblyAI Termination Response:', data);
+                        setStatus('Recording session ended', 'info');
+                    }
+                } catch (error) {
+                    log(`❌ Error parsing message: ${error}`);
+                }
+            };
+            
+            ws.onerror = (error) => {
+                log(`❌ WebSocket error: ${error}`);
+                setStatus('Connection error - check console for details', 'error');
+            };
+            
+            ws.onclose = (event) => {
+                log(`🔌 WebSocket closed: Code=${event.code}, Reason="${event.reason}"`);
+                if (event.code === 1008) {
+                    setStatus('Authentication failed - check API key', 'error');
+                } else {
+                    setStatus('Connection closed', 'info');
+                }
+                document.getElementById('recordBtn').disabled = true;
+                isRecording = false;
+                updateRecordButton();
+            };
+        }
+        
+        async function toggleRecording() {
+            if (!isRecording) {
+                await startRecording();
+            } else {
+                stopRecording();
+            }
+        }
+        
+        async function startRecording() {
+            try {
+                log('🎤 Starting audio recording...');
+                
+                audioStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        sampleRate: 16000,
+                        channelCount: 1,
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: false
+                    }
+                });
+                
+                // Use Web Audio API to get raw PCM data (like your working Python code)
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                    sampleRate: 16000
+                });
+                
+                const source = audioContext.createMediaStreamSource(audioStream);
+                const processor = audioContext.createScriptProcessor(4096, 1, 1);
+                
+                processor.onaudioprocess = (event) => {
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        const inputData = event.inputBuffer.getChannelData(0);
+                        
+                        // Convert float32 to int16 PCM (exactly like your Python code)
+                        const int16Data = new Int16Array(inputData.length);
+                        for (let i = 0; i < inputData.length; i++) {
+                            // Clamp to int16 range
+                            const sample = Math.max(-1, Math.min(1, inputData[i]));
+                            int16Data[i] = sample * 32767;
+                        }
+                        
+                        // Send raw PCM data as binary
+                        ws.send(int16Data.buffer);
+                        log(`📤 Sent PCM audio chunk: ${int16Data.buffer.byteLength} bytes`);
+                    }
+                };
+                
+                source.connect(processor);
+                processor.connect(audioContext.destination);
+                
+                // Store references for cleanup
+                window.audioContext = audioContext;
+                window.processor = processor;
+                isRecording = true;
+                updateRecordButton();
+                
+                log('✅ Recording started - speak into your microphone');
+                setStatus('Recording... speak into your microphone', 'info');
+                
+            } catch (error) {
+                log(`❌ Error starting recording: ${error}`);
+                setStatus('Failed to start recording - check microphone permissions', 'error');
+            }
+        }
+        
+        function stopRecording() {
+            log('🛑 Stopping recording...');
+            
+            // Cleanup Web Audio API
+            if (window.processor) {
+                window.processor.disconnect();
+                window.processor = null;
+            }
+            
+            if (window.audioContext) {
+                window.audioContext.close();
+                window.audioContext = null;
+            }
+            
+            if (audioStream) {
+                audioStream.getTracks().forEach(track => track.stop());
+            }
+            
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'Terminate' }));
+                log('📤 Sent termination message');
+            }
+            
+            isRecording = false;
+            updateRecordButton();
+            
+            log('✅ Recording stopped');
+            setStatus('Recording stopped', 'info');
+        }
+        
+        function updateRecordButton() {
+            const btn = document.getElementById('recordBtn');
+            if (isRecording) {
+                btn.textContent = '🛑 Stop Recording';
+                btn.className = 'stop';
+            } else {
+                btn.textContent = '🎤 Start Recording';
+                btn.className = 'start';
+            }
+        }
+        
+        // Initialize
+        log('🚀 AssemblyAI Test Page Loaded');
+        setStatus('Click "Test Connection" to start', 'info');
+    </script>
+</body>
+</html>

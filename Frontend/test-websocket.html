@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebSocket Test</title>
+</head>
+<body>
+    <h1>WebSocket Connection Test</h1>
+    <div id="status">Connecting...</div>
+    <div id="messages"></div>
+
+    <script>
+        const statusDiv = document.getElementById('status');
+        const messagesDiv = document.getElementById('messages');
+
+        function log(message) {
+            console.log(message);
+            messagesDiv.innerHTML += '<div>' + new Date().toLocaleTimeString() + ': ' + message + '</div>';
+        }
+
+        // Test the simple WebSocket endpoint first
+        log('Testing WebSocket test endpoint...');
+        const testWs = new WebSocket('ws://localhost:8000/ws/test-ws');
+
+        testWs.onopen = () => {
+            log('✅ Test WebSocket connected successfully');
+            statusDiv.textContent = 'Test WebSocket: Connected';
+        };
+
+        testWs.onmessage = (event) => {
+            log('📨 Test WebSocket message: ' + event.data);
+        };
+
+        testWs.onerror = (error) => {
+            log('❌ Test WebSocket error: ' + error);
+            statusDiv.textContent = 'Test WebSocket: Error';
+        };
+
+        testWs.onclose = (event) => {
+            log('🔒 Test WebSocket closed: ' + event.code + ' - ' + event.reason);
+            
+            // Now test the interview endpoint with existing ID
+            setTimeout(() => {
+                log('Testing interview WebSocket endpoint with ID 37...');
+                const interviewWs = new WebSocket('ws://localhost:8000/ws/interview/37');
+
+                interviewWs.onopen = () => {
+                    log('✅ Interview WebSocket connected successfully');
+                    statusDiv.textContent = 'Interview WebSocket: Connected';
+                };
+
+                interviewWs.onmessage = (event) => {
+                    log('📨 Interview WebSocket message: ' + event.data);
+                };
+
+                interviewWs.onerror = (error) => {
+                    log('❌ Interview WebSocket error: ' + error);
+                    statusDiv.textContent = 'Interview WebSocket: Error';
+                };
+
+                interviewWs.onclose = (event) => {
+                    log('🔒 Interview WebSocket closed: ' + event.code + ' - ' + event.reason);
+                    statusDiv.textContent = 'Interview WebSocket: Closed (' + event.code + ')';
+                };
+            }, 1000);
+        };
+    </script>
+</body>
+</html>

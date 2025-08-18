@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interview with AssemblyAI STT</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .interview-container {
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 20px;
+            margin: 20px 0;
+        }
+        .controls {
+            margin: 10px 0;
+        }
+        .controls button {
+            margin: 5px;
+            padding: 10px 15px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .recording {
+            background-color: #ff4444;
+            color: white;
+        }
+        .stopped {
+            background-color: #4CAF50;
+            color: white;
+        }
+        .transcript {
+            background-color: #f5f5f5;
+            padding: 15px;
+            border-radius: 4px;
+            margin: 10px 0;
+            min-height: 100px;
+        }
+        .ai-response {
+            background-color: #e3f2fd;
+            padding: 15px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .error {
+            background-color: #ffebee;
+            color: #c62828;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .status {
+            font-weight: bold;
+            margin: 10px 0;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // AssemblyAI STT Class (based on your working Node.js code)
+        class AssemblyAISTT {
+            constructor(apiKey, onTranscript, onError) {
+                this.apiKey = apiKey;
+                this.onTranscript = onTranscript;
+                this.onError = onError;
+                
+                this.ws = null;
+                this.mediaRecorder = null;
+                this.audioStream = null;
+                this.isRecording = false;
+                
+                this.connectionParams = {
+                    sample_rate: 16000,
+                    format_turns: true,
+                    token: this.apiKey  // Include token in URL parameters for browser compatibility
+                };
+                
+                this.apiEndpoint = `wss://streaming.assemblyai.com/v3/ws?${new URLSearchParams(this.connectionParams)}`;
+            }
+            
+            async startRecording() {
+                try {
+                    console.log('🎤 Starting AssemblyAI real-time transcription...');
+                    
+                    // Get microphone access
+                    this.audioStream = await navigator.mediaDevices.getUserMedia({
+                        audio: {
+                            sampleRate: 16000,
+                            channelCount: 1,
+                            echoCancellation: true,
+                            noiseSuppression: true
+                        }
+                    });
+                    
+                    // Setup WebSocket connection (token is in URL since browsers can't set headers)
+                    console.log('Connecting to:', this.apiEndpoint);
+                    this.ws = new WebSocket(this.apiEndpoint);
+                    
+                    this.ws.onopen = () => {
+                        console.log('✅ AssemblyAI WebSocket connected');
+                        this.startAudioStreaming();
+                    };
+                    
+                    this.ws.onmessage = (event) => {
+                        try {
+                            const data = JSON.parse(event.data);
+                            this.handleMessage(data);
+                        } catch (error) {
+                            console.error('Error parsing message:', error);
+                        }
+                    };
+                    
+                    this.ws.onerror = (error) => {
+                        console.error('AssemblyAI WebSocket error:', error);
+                        this.onError && this.onError(error);
+                    };
+                    
+                    this.ws.onclose = (event) => {
+                        console.log(`AssemblyAI WebSocket closed: ${event.code} - ${event.reason}`);
+                        this.isRecording = false;
+                    };
+                    
+                } catch (error) {
+                    console.error('Error starting AssemblyAI recording:', error);
+                    this.onError && this.onError(error);
+                }
+            }
+            
+            startAudioStreaming() {
+                try {
+                    // Use Web Audio API to get raw PCM data (like your working Python code)
+                    const audioContext = new (window.AudioContext || window.webkitAudioContext)({
+                        sampleRate: 16000
+                    });
+                    
+                    const source = audioContext.createMediaStreamSource(this.audioStream);
+                    const processor = audioContext.createScriptProcessor(4096, 1, 1);
+                    
+                    processor.onaudioprocess = (event) => {
+                        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                            const inputData = event.inputBuffer.getChannelData(0);
+                            
+                            // Convert float32 to int16 PCM (exactly like your Python code)
+                            const int16Data = new Int16Array(inputData.length);
+                            for (let i = 0; i < inputData.length; i++) {
+                                // Clamp to int16 range
+                                const sample = Math.max(-1, Math.min(1, inputData[i]));
+                                int16Data[i] = sample * 32767;
+                            }
+                            
+                            // Send raw PCM data as binary
+                            this.ws.send(int16Data.buffer);
+                            console.log(`📤 Sent PCM audio chunk: ${int16Data.buffer.byteLength} bytes`);
+                        }
+                    };
+                    
+                    source.connect(processor);
+                    processor.connect(audioContext.destination);
+                    
+                    // Store references for cleanup
+                    this.audioContext = audioContext;
+                    this.processor = processor;
+                    this.isRecording = true;
+                    
+                    console.log('🎙️ Audio streaming started - speak into your microphone');
+                    
+                } catch (error) {
+                    console.error('Error starting audio streaming:', error);
+                    this.onError && this.onError(error);
+                }
+            }
+            
+            handleMessage(data) {
+                const msgType = data.type;
+                
+                if (msgType === 'Begin') {
+                    console.log('🎯 AssemblyAI Session began:', data.id);
+                    
+                } else if (msgType === 'Turn') {
+                    const transcript = data.transcript || '';
+                    const formatted = data.turn_is_formatted;
+                    
+                    if (formatted) {
+                        // Final transcript
+                        console.log('📝 AssemblyAI FINAL TRANSCRIPT:', transcript);
+                        console.log('📊 Full AssemblyAI Response:', data);
+                        this.onTranscript && this.onTranscript({
+                            text: transcript,
+                            isFinal: true,
+                            confidence: 0.95
+                        });
+                    } else {
+                        // Partial transcript
+                        console.log('📝 AssemblyAI PARTIAL TRANSCRIPT:', transcript);
+                        this.onTranscript && this.onTranscript({
+                            text: transcript,
+                            isFinal: false,
+                            confidence: 0.8
+                        });
+                    }
+                    
+                } else if (msgType === 'Termination') {
+                    console.log('🏁 AssemblyAI Session terminated:', data);
+                    this.isRecording = false;
+                }
+            }
+            
+            stopRecording() {
+                console.log('🛑 Stopping AssemblyAI recording...');
+                this.isRecording = false;
+                
+                // Send termination message
+                if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    this.ws.send(JSON.stringify({ type: 'Terminate' }));
+                }
+                
+                // Cleanup Web Audio API
+                if (this.processor) {
+                    this.processor.disconnect();
+                    this.processor = null;
+                }
+                
+                if (this.audioContext) {
+                    this.audioContext.close();
+                    this.audioContext = null;
+                }
+                
+                // Close WebSocket
+                if (this.ws) {
+                    this.ws.close();
+                    this.ws = null;
+                }
+                
+                // Stop audio stream
+                if (this.audioStream) {
+                    this.audioStream.getTracks().forEach(track => track.stop());
+                    this.audioStream = null;
+                }
+                
+                console.log('✅ AssemblyAI recording stopped');
+            }
+        }
+
+        // React Interview Component
+        function InterviewApp() {
+            const [transcript, setTranscript] = React.useState('');
+            const [partialTranscript, setPartialTranscript] = React.useState('');
+            const [isRecording, setIsRecording] = React.useState(false);
+            const [error, setError] = React.useState(null);
+            const [aiResponse, setAiResponse] = React.useState('');
+            const [websocket, setWebsocket] = React.useState(null);
+            const sttRef = React.useRef(null);
+            
+            // Your AssemblyAI API key
+            const ASSEMBLYAI_API_KEY = "91dbc7b6bfe54dbcb53c799ab5888d01";
+            
+            // Connect to interview WebSocket
+            React.useEffect(() => {
+                const ws = new WebSocket('ws://localhost:8000/ws/interview/19');
+                
+                ws.onopen = () => {
+                    console.log('Connected to interview WebSocket');
+                    setWebsocket(ws);
+                };
+                
+                ws.onmessage = (event) => {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'ai_response') {
+                        setAiResponse(data.text);
+                    }
+                };
+                
+                ws.onclose = () => {
+                    console.log('Interview WebSocket closed');
+                    setWebsocket(null);
+                };
+                
+                return () => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        ws.close();
+                    }
+                };
+            }, []);
+            
+            const startRecording = async () => {
+                try {
+                    setError(null);
+                    
+                    sttRef.current = new AssemblyAISTT(
+                        ASSEMBLYAI_API_KEY,
+                        (transcriptData) => {
+                            if (transcriptData.isFinal) {
+                                const finalText = transcriptData.text.trim();
+                                if (finalText) {
+                                    setTranscript(prev => prev + ' ' + finalText);
+                                    setPartialTranscript('');
+                                    
+                                    // Send to interview WebSocket
+                                    if (websocket && websocket.readyState === WebSocket.OPEN) {
+                                        websocket.send(JSON.stringify({
+                                            type: 'speech',
+                                            text: finalText
+                                        }));
+                                    }
+                                }
+                            } else {
+                                setPartialTranscript(transcriptData.text);
+                            }
+                        },
+                        (error) => {
+                            console.error('AssemblyAI error:', error);
+                            setError(error.toString());
+                            setIsRecording(false);
+                        }
+                    );
+                    
+                    await sttRef.current.startRecording();
+                    setIsRecording(true);
+                    
+                } catch (error) {
+                    console.error('Error starting recording:', error);
+                    setError(error.toString());
+                }
+            };
+            
+            const stopRecording = () => {
+                if (sttRef.current) {
+                    sttRef.current.stopRecording();
+                    sttRef.current = null;
+                }
+                setIsRecording(false);
+                setPartialTranscript('');
+            };
+            
+            const clearTranscript = () => {
+                setTranscript('');
+                setPartialTranscript('');
+            };
+            
+            return (
+                <div className="interview-container">
+                    <h1>🎤 Interview with AssemblyAI STT</h1>
+                    
+                    <div className="controls">
+                        <button
+                            onClick={isRecording ? stopRecording : startRecording}
+                            className={isRecording ? 'recording' : 'stopped'}
+                        >
+                            {isRecording ? '🛑 Stop Recording' : '🎤 Start Recording'}
+                        </button>
+                        
+                        <button onClick={clearTranscript} disabled={!transcript}>
+                            🗑️ Clear Transcript
+                        </button>
+                    </div>
+                    
+                    <div className="status">
+                        Status: {isRecording ? '🔴 Recording...' : '⚪ Stopped'}
+                        {websocket ? ' | 🟢 Connected to Interview' : ' | 🔴 Disconnected'}
+                    </div>
+                    
+                    {error && (
+                        <div className="error">
+                            Error: {error}
+                        </div>
+                    )}
+                    
+                    {aiResponse && (
+                        <div className="ai-response">
+                            <h3>🤖 AI Interviewer:</h3>
+                            <p>{aiResponse}</p>
+                        </div>
+                    )}
+                    
+                    <div className="transcript">
+                        <h3>📝 Your Response:</h3>
+                        <p>{transcript}</p>
+                        {partialTranscript && (
+                            <p style={{color: '#666', fontStyle: 'italic'}}>
+                                {partialTranscript}...
+                            </p>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        // Render the app
+        ReactDOM.render(<InterviewApp />, document.getElementById('root'));
+    </script>
+</body>
+</html>
