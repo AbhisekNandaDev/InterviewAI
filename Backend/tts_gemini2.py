@@ -19,7 +19,7 @@ def save_binary_file(file_name, data):
 def generate():
     # Option 1: Use API key only (Google AI Studio)
     client = genai.Client(
-        api_key="AIzaSyCicnPTOIm2yFeX_jLHUzlSRrcMZ2Q8I4c"
+        api_key=""
     )
     
     model = "gemini-2.5-flash-preview-tts"
@@ -146,4 +146,5 @@ def parse_audio_mime_type(mime_type: str) -> dict[str, int | None]:
 
 
 if __name__ == "__main__":
+
     generate()
