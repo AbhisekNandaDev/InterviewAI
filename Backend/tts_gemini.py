@@ -7,7 +7,7 @@ import base64
 
 
 try:
-    genai.configure(api_key="AIzaSyANrzOyBTxj6vCN84l2taAGkeyRSBR-NtQ")
+    genai.configure(api_key="")
     print("Gemini API key configured successfully from environment variable.")
 except (AttributeError, KeyError):
     print("="*80)
@@ -97,3 +97,4 @@ if __name__ == "__main__":
     print(generate_and_play_speech(prompt=text_3, voice_name="Kore", output_filename="demo_professional.wav"))
 
     print("\nScript finished.")
+
